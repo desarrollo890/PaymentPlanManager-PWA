@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { VaultSession } from '@paymentplan/application';
 import { live, vocalEventSummary, vocalPendingReport, vocalSummaryText, vocalView } from '@paymentplan/domain';
 import type { Change, VocalEventSummary, VocalGroupView } from '@paymentplan/domain';
-import { Field, MoneyField, SelectField, csvCell, download, money, optionalMoney, parseMoney, shortDate, str } from './ui.tsx';
+import { Dialog, Field, MoneyField, SelectField, csvCell, download, money, optionalMoney, parseMoney, shortDate, str } from './ui.tsx';
 
 type Act = (prepare: () => Change[] | Promise<Change[]>) => void;
 type Editing = { kind: 'group'; id?: string } | { kind: 'event'; id?: string } | { kind: 'student'; id: string } | { kind: 'payment'; eventId: string; studentId: string; id?: string }
@@ -14,6 +14,10 @@ const defaultCycle = (today: string) => { const y = Number(today.slice(0, 4)), s
 export function VocaliaView({ session, today, busy, blocked, act }: { session: VaultSession; today: string; busy: boolean; blocked: boolean; act: Act }) {
   const p = session.portfolio, groups = vocalView(p, today), [selected, setSelected] = useState(''), [editing, setEditing] = useState<Editing | null>(null);
   const [open, setOpen] = useState<string | null>(null), [showArchived, setShowArchived] = useState(false), [message, setMessage] = useState('');
+  const [view, setView] = useState<'events' | 'students'>('events');
+  const [eventSearch, setEventSearch] = useState(''), [eventFilter, setEventFilter] = useState('active');
+  const [studentSearch, setStudentSearch] = useState(''), [studentFilter, setStudentFilter] = useState('all'), [page, setPage] = useState(1);
+  const [tab, setTab] = useState('collection');
   const cmd = () => session.commands(today), off = busy || blocked;
   const visible = groups.filter(g => showArchived || !g.value.archived), group = visible.find(g => g.id === selected) ?? visible[0];
   const accounts = live(p.cashAccounts).filter(a => !a.value.archived);
@@ -21,7 +25,15 @@ export function VocaliaView({ session, today, busy, blocked, act }: { session: V
   const copy = async (text: string, label: string) => {
     try { await navigator.clipboard.writeText(text); setMessage(`${label} copiado. Pégalo en el chat del grupo.`); } catch { setMessage('No se pudo copiar. Selecciona y copia el texto manualmente.'); }
   };
-  const heldByAccount = accounts.map(a => ({ name: a.value.name, cents: live(p.vocalEvents).filter(e => e.value.accountId === a.id && !e.value.settled).reduce((t, e) => t + vocalEventSummary(p, e.id, today).transferCents, 0) })).filter(x => x.cents > 0);
+  const heldByAccount = accounts.map(a => ({ name: a.value.name, cents: live(p.vocalEvents).filter(e => e.value.accountId === a.id && !e.value.settled).reduce((t, e) => t + vocalEventSummary(p, e.id, today).transferHeldCents, 0) })).filter(x => x.cents > 0);
+  const matches = (name: string, query: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').includes(query.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es'));
+  const events = (group?.events ?? []).filter(e => matches(e.value.name, eventSearch) && (eventFilter === 'all' || (eventFilter === 'settled' ? e.value.settled : !e.value.settled)));
+  const current = events.find(e => e.id === open) ?? events[0];
+  const paginate = <T,>(rows: readonly T[]) => rows.slice((Math.min(page, Math.max(1, Math.ceil(rows.length / 10))) - 1) * 10, Math.min(page, Math.max(1, Math.ceil(rows.length / 10))) * 10);
+  const pager = (count: number) => { const pages = Math.max(1, Math.ceil(count / 10)), at = Math.min(page, pages); return <div className="vocal-pagination"><span>{count} registros · Página {at} de {pages}</span><button className="secondary" disabled={at <= 1} onClick={() => setPage(at - 1)}>Anterior</button><button className="secondary" disabled={at >= pages} onClick={() => setPage(at + 1)}>Siguiente</button></div>; };
+  const roster = (group?.students ?? []).filter(s => matches(s.value.name, studentSearch) && (studentFilter === 'all' || (studentFilter === 'inactive' ? s.value.leftDate !== null : s.value.leftDate === null)));
+  const collection = (e: VocalEventSummary) => e.students.filter(s => matches(s.name, studentSearch) && (studentFilter === 'all' || (studentFilter === 'pending' ? s.pendingCents > 0 : studentFilter === 'partial' ? s.paidCents > 0 && s.pendingCents > 0 : studentFilter === 'paid' ? s.owed && s.pendingCents === 0 : !s.owed)));
+  const searchStudents = <div className="vocal-toolbar"><label className="field"><span>Buscar alumno</span><input type="search" value={studentSearch} onChange={e => { setStudentSearch(e.target.value); setPage(1); }} /></label><label className="field"><span>Estado</span><select value={studentFilter} onChange={e => { setStudentFilter(e.target.value); setPage(1); }}><option value="all">Todos</option>{view === 'students' ? <><option value="active">Activos</option><option value="inactive">Dados de baja</option></> : <><option value="pending">Con pendientes</option><option value="partial">Abonaron</option><option value="paid">Pagaron</option><option value="exempt">No participan / no aplica</option></>}</select></label></div>;
   const csv = (g: VocalGroupView, e: VocalEventSummary) => {
     const rows = [['Alumno', 'Estado', 'Cuota', 'Pagado', 'Pendiente', 'Método', 'Fecha de pago'], ...e.students.map(s => [s.name, !s.owed ? 'No aplica' : s.pendingCents === 0 ? 'Pagó' : s.paidCents > 0 ? 'Abonó' : 'Pendiente',
       s.owed ? (e.value.quotaCents / 100).toFixed(2) : '', (s.paidCents / 100).toFixed(2), (s.pendingCents / 100).toFixed(2), s.payments.map(x => methodLabel[x.value.method]).join(' / '), s.payments.map(x => x.value.date).join(' / ')])];
@@ -68,7 +80,6 @@ export function VocaliaView({ session, today, busy, blocked, act }: { session: V
       <button className="secondary" disabled={off} onClick={() => setEditing({ kind: 'group' })}>Nuevo grupo</button></div>
       {heldByAccount.map(h => <p className="alert" role="status" key={h.name}>En {h.name} hay {money(h.cents)} de cuotas recibidas por transferencia que no son tuyas.</p>)}
       {message && <p className="alert" role="status">{message}</p>}
-      {editing?.kind === 'group' && groupForm()}
       {groups.some(g => g.value.archived) && <label className="check"><input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /><span>Ver grupos archivados</span></label>}
       {visible.length > 0 && <div className="segmented" role="group" aria-label="Grupo">{visible.map(g => <button type="button" key={g.id} className={g.id === group?.id ? 'active' : ''} aria-pressed={g.id === group?.id} onClick={() => { setSelected(g.id); setEditing(null); setOpen(null); }}>{g.value.name}</button>)}</div>}
       {!visible.length && !editing && <p className="caption">Crea un grupo (por ejemplo «3° A», ciclo {defaultCycle(today)}) para empezar.</p>}</section>
@@ -76,20 +87,21 @@ export function VocaliaView({ session, today, busy, blocked, act }: { session: V
       <section className="panel"><div className="section-heading"><h2>{group.value.name}<small> · Ciclo {group.value.cycle}{group.value.archived && ' · Archivado'}</small></h2>
         <div className="row-actions"><button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'group', id: group.id })}>Editar</button>
           <button className="text-button" disabled={off} onClick={() => act(() => cmd().saveVocalGroup({ ...group.value, archived: !group.value.archived }, group.id))}>{group.value.archived ? 'Reactivar' : 'Archivar'}</button></div></div>
-        <details><summary>Alumnos ({group.students.filter(s => s.value.leftDate === null).length} activos de {group.students.length})</summary>
+        <div className="segmented">{(['events', 'students'] as const).map(v => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => { setView(v); setStudentFilter('all'); setStudentSearch(''); setPage(1); }}>{v === 'events' ? 'Eventos' : `Alumnos (${group.students.length})`}</button>)}</div>
+        {view === 'students' && <div className="vocal-roster">{searchStudents}
           {!group.value.archived && <form className="form-grid" onSubmit={e => { e.preventDefault(); const form = e.currentTarget, names = [...new Set(str(new FormData(form), 'names').split('\n').map(n => n.trim()).filter(Boolean))];
             act(() => { const changes = names.flatMap(name => cmd().saveVocalStudent({ groupId: group.id, name, joinedDate: today, leftDate: null })); form.reset(); return changes; }); }}>
             <label className="field"><span>Agregar alumnos (uno por línea)</span><textarea name="names" rows={3} required /></label>
             <div className="inline-actions"><button className="secondary" disabled={off}>Agregar</button></div></form>}
-          {group.students.map(s => <div className="settings-row" key={s.id}><span>{s.value.name}<small>Alta {shortDate(s.value.joinedDate)}{s.value.leftDate && ` · Baja ${shortDate(s.value.leftDate)}`}</small></span>
+          {paginate(roster).map(s => <div className="settings-row" key={s.id}><span>{s.value.name}<small>Alta {shortDate(s.value.joinedDate)}{s.value.leftDate && ` · Baja ${shortDate(s.value.leftDate)}`}</small></span>
             <div className="row-actions">{s.value.leftDate === null
               ? <button className="text-button" disabled={off} onClick={() => act(() => cmd().saveVocalStudent({ ...s.value, leftDate: today }, s.id))}>Dar de baja</button>
               : <button className="text-button" disabled={off} onClick={() => act(() => cmd().saveVocalStudent({ ...s.value, leftDate: null }, s.id))}>Reactivar</button>}</div></div>)}
-          <p className="caption">Una baja no borra sus pagos. Un alumno dado de alta después de la fecha de un evento no debe cuota de ese evento, aunque puedes registrarle un pago.</p></details></section>
-      <section className="panel"><div className="section-heading"><h2>Eventos</h2><button className="secondary" disabled={off || group.value.archived || !group.students.some(s => s.value.leftDate === null)} onClick={() => setEditing({ kind: 'event' })}>Nuevo evento</button></div>
-        {editing?.kind === 'event' && eventForm(group)}
+          {pager(roster.length)}<p className="caption">Una baja no borra sus pagos. Un alumno dado de alta después de la fecha de un evento no debe cuota de ese evento, aunque puedes registrarle un pago.</p></div>}</section>
+      {view === 'events' && <section className="panel"><div className="section-heading"><h2>Eventos</h2><button className="secondary" disabled={off || group.value.archived || !group.students.some(s => s.value.leftDate === null)} onClick={() => setEditing({ kind: 'event' })}>Nuevo evento</button></div>
+        <div className="vocal-workspace"><aside className="vocal-events"><label className="field"><span>Buscar evento</span><input type="search" value={eventSearch} onChange={e => setEventSearch(e.target.value)} /></label><label className="field"><span>Mostrar eventos</span><select value={eventFilter} onChange={e => setEventFilter(e.target.value)}><option value="active">Activos</option><option value="settled">Liquidados</option><option value="all">Todos</option></select></label>{events.map(e => <button key={e.id} className={`vocal-event ${current?.id === e.id ? 'active' : ''}`} aria-pressed={current?.id === e.id} onClick={() => { setOpen(e.id); setPage(1); setStudentFilter('all'); setStudentSearch(''); setTab('collection'); }}><strong>{e.value.name}</strong><small>{shortDate(e.value.date)} · {e.value.settled ? 'Liquidado' : 'En cobranza'}</small><progress value={Math.min(e.collectedCents, e.expectedCents)} max={Math.max(e.expectedCents, 1)} /><span>{money(e.pendingCents)} por cobrar</span></button>)}{!events.length && <p className="caption">No hay eventos con estos filtros.</p>}</aside><div className="vocal-detail">
         {!group.events.length && !editing && <p className="caption">Aún no hay eventos en este grupo.</p>}
-        {group.events.map(e => { const account = accounts.find(a => a.id === e.value.accountId), expanded = open === e.id, readOnly = e.value.settled || e.value.archived;
+        {(current ? [current] : []).map(e => { const account = accounts.find(a => a.id === e.value.accountId), readOnly = e.value.settled || e.value.archived;
           return <article className="loan-card" key={e.id}><div className="section-heading"><h3>{e.value.name}<small> · {shortDate(e.value.date)}{e.value.settled && ' · Liquidado'}{e.overdue && !e.value.settled && ' · Con pendientes'}</small></h3>
             <div className="row-actions"><button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'event', id: e.id })}>Editar</button>
               <button className="text-button" onClick={() => act(() => cmd().saveVocalEvent({ ...e.value, settled: !e.value.settled }, e.id))} disabled={off || (!e.value.settled && e.toDeliverCents > 0)}>{e.value.settled ? 'Reabrir' : 'Marcar liquidado'}</button></div></div>
@@ -100,21 +112,22 @@ export function VocaliaView({ session, today, busy, blocked, act }: { session: V
               <div><small>Efectivo en mano</small><strong>{money(e.cashInHandCents)}</strong>{e.transferHeldCents > 0 && <small>Transferencias {money(e.transferHeldCents)}{account && ` en ${account.value.name}`}</small>}</div>
               <div><small>Por entregar</small><strong className={e.toDeliverCents > 0 ? 'negative' : ''}>{money(e.toDeliverCents)}</strong><small>entregado {money(e.deliveredCents)}</small></div></div>
             {e.expectedCents < e.value.goalCents && <p className="caption">Con la cuota actual se cubre {money(e.expectedCents)} de la meta: faltan {money(e.value.goalCents - e.expectedCents)} (por altas, bajas o redondeo).</p>}
-            <div className="inline-actions"><button className="secondary" onClick={() => setOpen(expanded ? null : e.id)}>{expanded ? 'Ocultar cobros' : 'Ver cobros'}</button>
+            <div className="segmented">{([['collection', 'Cobranza'], ['deliveries', 'Entregas'], ['summary', 'Resumen y reportes']] as const).map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}</div>
+            {tab === 'summary' && <div className="inline-actions">
               <button className="text-button" onClick={() => void copy(vocalPendingReport(group.value, e), 'Listado de pendientes')}>Copiar pendientes</button>
               <button className="text-button" onClick={() => void copy(vocalSummaryText(group.value, e), 'Resumen')}>Copiar resumen del grupo</button>
-              <button className="text-button" onClick={() => csv(group, e)}>Exportar CSV</button></div>
-            {(e.deliveries.length > 0 || !readOnly) && <div className="settings-block"><div className="section-heading"><h4>Entregas a dirección</h4>
+              <button className="text-button" onClick={() => csv(group, e)}>Exportar CSV</button><pre className="vocal-summary">{vocalSummaryText(group.value, e)}</pre></div>}
+            {tab === 'deliveries' && <div className="settings-block"><div className="section-heading"><h4>Entregas a dirección</h4>
               {!readOnly && <button className="secondary" disabled={off || e.toDeliverCents === 0} onClick={() => setEditing({ kind: 'delivery', eventId: e.id })}>Registrar entrega</button>}</div>
-              {deliveryForm(e)}{e.deliveries.map(x => <div className="settings-row" key={x.id}><span>{money(x.value.amountCents)} · {methodLabel[x.value.method]}<small>{shortDate(x.value.date)}{x.value.note && ` · ${x.value.note}`}</small></span>
+              {e.deliveries.map(x => <div className="settings-row" key={x.id}><span>{money(x.value.amountCents)} · {methodLabel[x.value.method]}<small>{shortDate(x.value.date)}{x.value.note && ` · ${x.value.note}`}</small></span>
                 {!readOnly && <div className="row-actions"><button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'delivery', eventId: e.id, id: x.id })}>Editar</button>
                   <button className="text-button" disabled={off} onClick={() => act(() => cmd().voidExtension('vocalDelivery', x.id))}>Anular</button></div>}</div>)}
               {!readOnly && e.toDeliverCents > 0 && <p className="caption">Para liquidar el evento debes entregar todo lo recaudado ({money(e.toDeliverCents)} por entregar).</p>}</div>}
-            {expanded && <>{paymentForm(e)}{exemptForm(e)}<div className="table-wrap"><table><thead><tr><th>Alumno</th><th>Estado</th><th className="numeric">Pagado</th><th>Acciones</th></tr></thead><tbody>
-              {e.students.map(s => <tr key={s.id}><td data-label="Alumno">{s.name}</td>
+            {tab === 'collection' && <>{searchStudents}<div className="table-wrap"><table><thead><tr><th>Alumno</th><th>Estado</th><th className="numeric">Pagado</th><th>Acciones</th></tr></thead><tbody>
+              {paginate(collection(e)).map(s => <tr key={s.id}><td data-label="Alumno">{s.name}</td>
                 <td data-label="Estado">{s.exemption ? 'Exento' : !s.owed ? 'No aplica' : s.pendingCents === 0 ? 'Pagó' : s.paidCents > 0 ? `Abonó · debe ${money(s.pendingCents)}` : `Pendiente ${money(s.pendingCents)}`}{s.exemption?.value.reason && <small>{s.exemption.value.reason}</small>}{s.payments.map(x => <small key={x.id}>{shortDate(x.value.date)} · {methodLabel[x.value.method]}{x.value.note && ` · ${x.value.note}`}</small>)}</td>
                 <td className="numeric" data-label="Pagado">{money(s.paidCents)}</td>
-                <td data-label="Acciones"><div className="row-actions">{!readOnly && (s.exemption
+                <td data-label="Acciones">{!readOnly && !s.exemption && s.pendingCents > 0 && <button className="secondary" disabled={off} onClick={() => setEditing({ kind: 'payment', eventId: e.id, studentId: s.id, ...(s.payments[0] ? { id: s.payments[0].id } : {}) })}>{s.payments.length ? 'Actualizar pago' : 'Registrar pago'}</button>}<details className="vocal-actions"><summary>Más acciones</summary><div className="row-actions">{!readOnly && (s.exemption
                   ? <button className="text-button" disabled={off} onClick={() => act(() => cmd().voidExtension('vocalExemption', s.exemption!.id))}>Quitar exención</button>
                   : s.owed && s.pendingCents > 0 && s.paidCents === 0
                   ? <><button className="text-button" disabled={off} onClick={() => pay(e, s.id, s.pendingCents, 'cash')}>Pagó en efectivo</button><button className="text-button" disabled={off} onClick={() => pay(e, s.id, s.pendingCents, 'transfer')}>Pagó por transferencia</button>
@@ -122,7 +135,10 @@ export function VocaliaView({ session, today, busy, blocked, act }: { session: V
                     <button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'exempt', eventId: e.id, studentId: s.id })}>No participa / pagó en dirección</button></>
                   : s.payments.length ? s.payments.map(x => <span key={x.id}><button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'payment', eventId: e.id, studentId: s.id, id: x.id })}>Editar pago</button>
                     <button className="text-button" disabled={off} onClick={() => act(() => cmd().voidExtension('vocalPayment', x.id))}>Anular</button></span>)
-                  : <button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'payment', eventId: e.id, studentId: s.id })}>Registrar pago</button>)}</div></td></tr>)}
-            </tbody></table></div></>}</article>; })}</section></>}
+                  : <button className="text-button" disabled={off} onClick={() => setEditing({ kind: 'payment', eventId: e.id, studentId: s.id })}>Registrar pago</button>)}</div></details></td></tr>)}
+            </tbody></table></div>{pager(collection(e).length)}</>}</article>; })}</div></div></section>}</>}
+    {editing && <Dialog className="vocal-editor" title={editing.kind === 'group' ? 'Grupo escolar' : editing.kind === 'event' ? 'Evento escolar' : editing.kind === 'payment' ? 'Registrar / editar pago' : editing.kind === 'delivery' ? 'Entrega a dirección' : 'Participación del alumno'} close={() => setEditing(null)}>
+      {editing.kind === 'group' ? groupForm() : editing.kind === 'event' && group ? eventForm(group) : (() => { const e = 'eventId' in editing ? group?.events.find(e => e.id === editing.eventId) : undefined; return e ? <>{paymentForm(e)}{exemptForm(e)}{deliveryForm(e)}</> : null; })()}
+    </Dialog>}
   </>;
 }

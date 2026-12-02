@@ -302,3 +302,25 @@ html, body, #root { height: 100%; overflow: hidden; }
   .bottom-nav .active { color: var(--primary); font-weight: 700; }
   .main-shell > main { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
 }
+/* Vocalía: workspace, bounded lists and contextual editor. */
+.vocal-workspace { display:grid; grid-template-columns:minmax(220px, 28%) minmax(0, 1fr); gap:24px; align-items:start; }
+.vocal-events { display:grid; gap:12px; max-height:72vh; overflow:auto; padding:4px; }
+.vocal-event { display:grid; gap:8px; padding:16px; text-align:left; border:1px solid #d4dfef; border-radius:14px; background:#fff; color:#102c52; }
+.vocal-event.active { background:#edf4ff; border-color:#0067d8; box-shadow:inset 3px 0 #0067d8; }
+.vocal-event small { display:block; }
+.vocal-detail { min-width:0; }
+.vocal-detail .loan-card { margin:0; }
+.vocal-toolbar { display:flex; flex-wrap:wrap; gap:16px; margin:20px 0; }
+.vocal-toolbar .field { flex:1; min-width:180px; }
+.vocal-roster { margin-top:20px; }
+.vocal-pagination { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:12px; margin-top:16px; }
+.vocal-pagination span { margin-right:auto; }
+.vocal-summary { white-space:pre-wrap; font:inherit; width:100%; line-height:1.8; }
+.vocal-actions { margin-top:8px; }
+.vocal-actions summary { cursor:pointer; color:#0067d8; padding:8px 0; }
+.vocal-actions .row-actions { display:grid; gap:8px; padding:12px; background:#f0f5fc; border-radius:10px; }
+.vocal-editor.dialog { position:fixed; inset:0 0 0 auto; margin:0; height:100dvh; max-height:100dvh; width:min(520px, 100vw); max-width:100vw; border-radius:18px 0 0 18px; padding:24px; overflow:auto; }
+.vocal-editor .form-grid { grid-template-columns:1fr; }
+.vocal-editor .dialog-heading { position:sticky; top:-24px; background:#fff; z-index:2; padding:16px 0; }
+.vocal-editor .inline-actions { position:sticky; bottom:-24px; background:#fff; padding:16px 0; z-index:2; }
+@media(max-width:900px) { .vocal-workspace { grid-template-columns:1fr; } .vocal-events { max-height:280px; } .vocal-editor.dialog { border-radius:0; } }
