@@ -11,6 +11,7 @@ export interface BudgetOverdraft {
 }
 
 export interface BudgetFocus {
+  readonly scheduledIncomeCents: number; readonly scheduledReceivedCents: number;
   readonly payday: string; readonly status: BudgetStatus;
   readonly expectedCents: number; readonly receivedCents: number | null;
   // Recibido menos esperado; null mientras no se confirma el ingreso.
@@ -45,6 +46,7 @@ export function budgetFocus(p: Portfolio, view: FinanceView): BudgetFocus | null
   const configured = incomes ? (civilDate(b.payday).day === 15 ? incomes.income15Cents : incomes.incomeEndCents) : null;
   const diff = b.receivedIncomeCents === null ? null : b.receivedIncomeCents - b.expectedIncomeCents;
   return {
+    scheduledIncomeCents: b.scheduledIncomeCents, scheduledReceivedCents: b.scheduledReceivedCents,
     payday: b.payday, status: b.status, expectedCents: b.expectedIncomeCents, receivedCents: b.receivedIncomeCents, differenceCents: diff,
     canUpdateEstimate: b.receivedIncomeCents !== null && configured !== null && configured !== b.receivedIncomeCents,
     payroll: b.payroll, accountBalanceCents: account?.balanceCents ?? null, accountFreeCents: account ? account.balanceCents - committed : null,

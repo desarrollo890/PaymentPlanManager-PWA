@@ -8,6 +8,7 @@ import { cents, safeInteger, sumCents } from './money.ts';
 import { live, orderOf } from './portfolio.ts';
 import type { FinancialRecord, Portfolio } from './portfolio.ts';
 import { activeTandas, tandaSchedule, tandasOnPayday } from './tandas.ts';
+import { isScheduledDeposit, scheduledIncomeRows } from './scheduled-incomes.ts';
 
 export interface BalanceAlert { readonly code: 'balanceMismatch' | 'limitExceeded' | 'creditBalance'; readonly amountCents: number }
 export interface QuotaBalance {
@@ -45,6 +46,7 @@ export interface LoanObligation { readonly loanId: string; readonly dueDate: str
 // expected: aún no llega la fecha; toConfirm: ya llegó y falta confirmar el ingreso; received: ingreso confirmado.
 export type BudgetStatus = 'expected' | 'toConfirm' | 'received';
 export interface BudgetView {
+  readonly scheduledExpectedCents: number; readonly scheduledReceivedCents: number; readonly scheduledIncomeCents: number;
   readonly status: BudgetStatus; readonly expectedIncomeCents: number; readonly receivedIncomeCents: number | null;
   readonly payday: string; readonly pendingCents: number; readonly loanPendingCents: number; readonly receivedLoanCents: number;
   readonly loanPaidCents: number; readonly balanceCents: number; readonly cardPaidCents: number;
@@ -325,7 +327,8 @@ export function financeView(p: Portfolio, today: string): FinanceView {
   const cardHorizon = [...cards.flatMap(c => c.plans.filter(p => !p.cancelled).flatMap(p => p.quotas.map(q => q.dueDate))),
     ...live(p.movements).filter(m => m.value.scheduled || m.value.date > today).map(m => m.value.date),
     ...cards.flatMap(c => c.projections.map(s => s.dueDate)), ...owed.map(s => s.dueDate), today.slice(0, 8) + dateInMonth(civilDate(today).year, civilDate(today).month, 31).slice(8)].sort().at(-1)!;
-  const tandaDates = activeTandas(p).flatMap(t => tandaSchedule(t).map(r => r.date));
+  const extras = scheduledIncomeRows(p, today).filter(s => s.status !== 'cancelled');
+  const tandaDates = [...activeTandas(p).flatMap(t => tandaSchedule(t).map(r => r.date)), ...extras.map(s => s.date)];
   const horizon = [cardHorizon, ...tandaDates, ...live(p.savingsGoals).filter(g => !g.value.archived && g.value.targetDate !== null).map(g => g.value.targetDate!), ...obligations.map(o => o.dueDate), ...live(p.loanPayments).filter(a => a.value.scheduled).map(a => a.value.date), ...live(p.budgets).map(b => b.value.payday)].sort().at(-1)!;
   const targets = new Map<string, CutView>();
   for (const s of [...current, ...cards.flatMap(c => c.projections)]) {
@@ -333,6 +336,7 @@ export function financeView(p: Portfolio, today: string): FinanceView {
     if (!old || old.cutDate < s.cutDate) targets.set(key, s);
   }
   const dates = new Set([...targets.values()].map(s => s.payday));
+  extras.forEach(s => dates.add(paydayFor(s.date)));
   for (const date of paydaysThrough(addMonths(today, -1, 1), horizon)) dates.add(date);
   live(p.budgets).forEach(b => dates.add(b.value.payday)); obligations.forEach(o => dates.add(o.payday));
   live(p.loans).filter(l => l.value.includeReceivedMoney).forEach(l => dates.add(paydayFor(l.value.balanceDate)));
@@ -343,7 +347,11 @@ export function financeView(p: Portfolio, today: string): FinanceView {
   const budgets = [...dates].sort().map(date => {
     const saved = live(p.budgets).find(b => b.value.payday === date)?.value;
     const expectedIncome = saved?.expectedIncomeCents ?? (civilDate(date).day === 15 ? config.income15Cents : config.incomeEndCents);
-    const income = saved?.receivedIncomeCents ?? expectedIncome;
+    const extraRows = extras.filter(s => paydayFor(s.date) === date);
+    const scheduledExpectedCents = total(extraRows, s => s.value.amountCents);
+    const scheduledReceivedCents = total(extraRows.filter(s => s.entry), s => s.amountCents);
+    const scheduledIncomeCents = total(extraRows, s => s.amountCents);
+    const income = sumCents([saved?.receivedIncomeCents ?? expectedIncome, scheduledIncomeCents]);
     const expenses = saved?.expensesCents ?? config.expensesCents, reserve = saved?.reserveCents ?? config.reserveCents;
     const pending = total([...targets.values()].filter(s => s.payday === date), s => s.pendingCents);
     const cardPaid = total(live(p.movements).filter(m => m.value.kind === 'payment' && !m.value.scheduled && m.value.date <= today &&
@@ -352,7 +360,7 @@ export function financeView(p: Portfolio, today: string): FinanceView {
       + total(live(p.loanAdvances).filter(a => a.value.includeReceivedMoney && a.value.date <= today && paydayFor(a.value.date) === date), a => a.value.amountCents);
     const loanPaid = total(live(p.loanPayments).filter(a => !a.value.scheduled && a.value.date <= today && paydayFor(a.value.settledInstallmentDate ?? a.value.date) === date), a => a.value.amountCents);
     const loanPending = total(obligations.filter(o => o.payday === date), o => o.amountCents);
-    const recorded = payrollAccount ? live(p.cashEntries).filter(e => e.value.accountId === payrollAccount.id && e.value.kind === 'income' &&
+    const recorded = payrollAccount ? live(p.cashEntries).filter(e => !isScheduledDeposit(p, e.id) && e.value.accountId === payrollAccount.id && e.value.kind === 'income' &&
       (e.value.payrollPayday === date || (!e.value.payrollPayday && e.value.date === date))) : [];
     const availableDate = payrollAccount && payrollAccount.value.openingDate > payrollReceiptDate(date) ? payrollAccount.value.openingDate : payrollReceiptDate(date);
     const payroll = payrollAccount ? { accountId: payrollAccount.id, accountName: payrollAccount.value.name, recordedCents: recorded.length ? total(recorded, e => e.value.amountCents) : null,
@@ -361,11 +369,11 @@ export function financeView(p: Portfolio, today: string): FinanceView {
     const tanda = tandasOnPayday(p, date);
     return { payday: date, pendingCents: pending, loanPendingCents: loanPending, receivedLoanCents: received, loanPaidCents: loanPaid,
       tandaContributionCents: tanda.contributionCents, tandaPayoutCents: tanda.payoutCents,
-      payroll, expectedIncomeCents: expectedIncome, receivedIncomeCents: receivedIncome,
+      payroll, scheduledExpectedCents, scheduledReceivedCents, scheduledIncomeCents, expectedIncomeCents: expectedIncome, receivedIncomeCents: receivedIncome,
       status: receivedIncome !== null ? 'received' as const : payroll?.canRecord ? 'toConfirm' as const : date <= today ? 'toConfirm' as const : 'expected' as const,
       cardPaidCents: cardPaid, incomeCents: income, expensesCents: expenses, reserveCents: reserve,
       balanceCents: sumCents([income, received, -expenses, -reserve, -cardPaid, -pending, -loanPaid, -loanPending, -tanda.contributionCents, tanda.payoutCents]),
-      estimated: saved?.receivedIncomeCents == null || [...targets.values()].some(s => s.payday === date && s.estimated) };
+      estimated: extraRows.some(s => !s.entry) || saved?.receivedIncomeCents == null || [...targets.values()].some(s => s.payday === date && s.estimated) };
   });
   return { today, cards, loans, budgets, horizon, obligations, debtCents: total(cards, c => Math.max(0, c.debtCents)),
     creditCents: total(cards, c => Math.max(0, -c.debtCents)), pendingCents: total(owed, s => s.pendingCents),

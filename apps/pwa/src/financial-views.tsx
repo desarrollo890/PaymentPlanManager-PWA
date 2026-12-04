@@ -1640,7 +1640,7 @@ export function BudgetView({
       cards: "Tarjetas",
       loans: "Préstamos",
     } as const,
-    focusIncome = focus ? (focus.receivedCents ?? focus.expectedCents) : 0,
+    focusIncome = focus ? (focus.receivedCents ?? focus.expectedCents) + focus.scheduledIncomeCents : 0,
     focusTotal = focus
       ? Math.max(
           focusIncome,
@@ -1909,6 +1909,7 @@ export function BudgetView({
                 </td>
                 <td className="numeric" data-label="Ingresos / préstamos">
                   {money(b.incomeCents + b.receivedLoanCents)}
+                  {b.scheduledIncomeCents > 0 && <small>Extraordinarios: {money(b.scheduledIncomeCents)} · recibidos {money(b.scheduledReceivedCents)}</small>}
                 </td>
                 <td className="numeric" data-label="Gastos / reserva">
                   {money(b.expensesCents + b.reserveCents)}

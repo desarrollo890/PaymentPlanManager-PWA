@@ -10,7 +10,7 @@ import { extensionIssues } from './extensions.ts';
 import { sumCents } from './money.ts';
 import { personalCapital } from './loan-advances.ts';
 
-export const entityTables = { card: 'cards', balance: 'balances', movement: 'movements', installment: 'installments', statement: 'statements', loan: 'loans',
+export const entityTables = { scheduledIncome: 'scheduledIncomes', card: 'cards', balance: 'balances', movement: 'movements', installment: 'installments', statement: 'statements', loan: 'loans',
   loanPayment: 'loanPayments', income: 'incomes', budget: 'budgets', category: 'categories', classification: 'classifications', categoryRule: 'categoryRules', categoryBudget: 'categoryBudgets', recurrence: 'recurrences', occurrence: 'occurrences', cashAccount: 'cashAccounts', cashEntry: 'cashEntries', savingsGoal: 'savingsGoals', savingsEntry: 'savingsEntries', vocalGroup: 'vocalGroups', vocalStudent: 'vocalStudents', vocalEvent: 'vocalEvents', vocalPayment: 'vocalPayments', vocalExemption: 'vocalExemptions', vocalDelivery: 'vocalDeliveries', loanAdvance: 'loanAdvances', closure: 'closures', reminderPreferences: 'reminderPreferences', reminderState: 'reminderStates' } as const;
 export type FinancialEntityType = Exclude<EntityType, 'device'>;
 export type Change = { [K in FinancialEntityType]: { readonly entityType: K; readonly entityId: string; readonly payload: EntityPayloads[K]; readonly voided: boolean } }[FinancialEntityType];
@@ -146,6 +146,18 @@ function structuralIssues(p: Portfolio, today: string): FinancialIssue[] {
   for (const type of ['income', 'reminderPreferences'] as const) if (p[entityTables[type]].filter(r => !r.voided).length > 1) issue(`Hay dos configuraciones de ${type}. Resuelve cuál conservar.`, ...p[entityTables[type]].filter(r => !r.voided).map(r => r.id));
   for (const b of live(p.budgets)) if (b.value.payday !== paydayForBudget(b.value.payday)) issue('El presupuesto debe ser del 15 o último día del mes.', b.id);
   if (new Set(live(p.budgets).map(b => b.value.payday)).size !== live(p.budgets).length) issue('Hay presupuestos repetidos para la misma quincena.', ...live(p.budgets).map(b => b.id));
+  const receiptIds = new Set<string>();
+  for (const s of live(p.scheduledIncomes)) {
+    const account = live(p.cashAccounts).find(a => a.id === s.value.accountId);
+    if (!account || account.value.kind !== 'debit') issue('El ingreso programado requiere una cuenta de débito.', s.id, s.value.accountId);
+    if (s.value.cashEntryId) {
+      const entry = live(p.cashEntries).find(e => e.id === s.value.cashEntryId);
+      if (receiptIds.has(s.value.cashEntryId)) issue('Un depósito no puede cubrir dos ingresos programados.', s.id, s.value.cashEntryId);
+      receiptIds.add(s.value.cashEntryId);
+      if (!entry || entry.value.kind !== 'income' || entry.value.accountId !== s.value.accountId || entry.value.payrollPayday || entry.value.date > today || s.value.cancelled)
+        issue('El depósito del ingreso programado es inconsistente. Corrige su recepción.', s.id, s.value.cashEntryId);
+    }
+  }
   issues.push(...extensionIssues(p, today));
   return issues;
 }

@@ -1,4 +1,6 @@
 import { canonical } from '@paymentplan/contracts';
+import type { ScheduledIncome } from '@paymentplan/contracts';
+import { isScheduledDeposit, scheduledIncomeLabel } from '@paymentplan/domain';
 import type { Category, CategoryRule, CategoryBudget, CashAccount, CashEntry, SavingsGoal, SavingsEntry, VocalGroup, VocalStudent, VocalEvent, VocalPayment, VocalDelivery, Recurrence, EntityPayloads, Balance, Budget, Card, Income, Installment, Loan, Movement, ReminderPreferences, ReminderState, Statement } from '@paymentplan/contracts';
 import { activePlans, applyChanges, assertPortfolio, bankLoanSchedule, cutOnOrAfter, estimateStatement, freeDebt, installmentQuotas, latestBalance,
   live, addMonths, recurrenceDates, goalSaved, periodReport, planEditReason, statementsFor, sumCents, paydayFor, payrollReceiptDate, civilDate, cashBalance, tandaSchedule, suggestedQuota, vocalEventSummary, personalCapital } from '@paymentplan/domain';
@@ -13,6 +15,39 @@ export class FinancialCommands {
   readonly portfolio: Portfolio; readonly context: CommandContext;
   constructor(portfolio: Portfolio, context: CommandContext) { this.portfolio = portfolio; this.context = context; }
   private stamp() { return { recordedAt: this.context.now, legacyOrdinal: null }; }
+  saveScheduledIncome(payload: Omit<ScheduledIncome, 'cashEntryId'>, id?: string, count = 1): Change[] {
+    const old = id ? record(this.portfolio.scheduledIncomes, id) : null;
+    if (old?.value.cashEntryId) throw Error('El ingreso ya fue recibido. Edita su recepción.');
+    const payrollId = live(this.portfolio.incomes)[0]?.value.payrollAccountId;
+    const account = live(this.portfolio.cashAccounts).find(a => a.id === payload.accountId);
+    if (!account || account.value.archived || (!old && account.id !== payrollId)) throw Error('Vincula una cuenta de nómina activa en Preferencias.');
+    if (!Number.isInteger(count) || count < 1 || count > 10 || (id && count !== 1)) throw Error('Programa entre 1 y 10 entregas.');
+    const changes: Change[] = Array.from({ length: count }, (_, i) => ({ entityType: 'scheduledIncome', entityId: id ?? this.context.newId(), voided: false,
+      payload: { ...payload, date: addMonths(payload.date, i * (payload.kind === 'aguinaldo' ? 12 : 6)), note: payload.note.trim(), cashEntryId: null } }));
+    return this.checked(changes);
+  }
+  async receiveScheduledIncome(id: string, date: string, amountCents: number, existingId?: string): Promise<Change[]> {
+    const s = record(this.portfolio.scheduledIncomes, id);
+    if (s.voided || s.value.cancelled || date > this.context.today) throw Error('Selecciona un ingreso vigente y una fecha real de recepción.');
+    if (s.value.cashEntryId && !existingId) return [];
+    const account = record(this.portfolio.cashAccounts, s.value.accountId);
+    if (account.voided || account.value.archived || date < account.value.openingDate) throw Error('La cuenta debe estar activa y la recepción debe ser posterior a su saldo inicial.');
+    const entryId = s.value.cashEntryId ?? existingId ?? await stableId('scheduled-income:' + id);
+    if (s.value.cashEntryId && existingId !== s.value.cashEntryId) throw Error('Depósito no válido.');
+    const linked = existingId && !s.value.cashEntryId ? record(this.portfolio.cashEntries, existingId) : null;
+    if (linked && (linked.voided || linked.value.accountId !== account.id || linked.value.kind !== 'income' || linked.value.payrollPayday || isScheduledDeposit(this.portfolio, linked.id))) throw Error('Selecciona un depósito libre de la misma cuenta.');
+    return this.checked([
+      { entityType: 'cashEntry', entityId: entryId, voided: false, payload: linked?.value ?? { accountId: s.value.accountId, toAccountId: null, cardMovementId: null, date, amountCents, kind: 'income', categoryId: null, description: scheduledIncomeLabel[s.value.kind] } },
+      { entityType: 'scheduledIncome', entityId: id, voided: false, payload: { ...s.value, cashEntryId: entryId } }
+    ]);
+  }
+  undoScheduledIncomeReceipt(id: string): Change[] {
+    const s = record(this.portfolio.scheduledIncomes, id);
+    if (!s.value.cashEntryId) return [];
+    const entry = record(this.portfolio.cashEntries, s.value.cashEntryId);
+    return this.checked([{ entityType: 'cashEntry', entityId: entry.id, payload: entry.value, voided: true },
+      { entityType: 'scheduledIncome', entityId: id, payload: { ...s.value, cashEntryId: null }, voided: false }]);
+  }
   private checked(changes: Change[]): Change[] { assertPortfolio(applyChanges(this.portfolio, changes), this.context.today); return changes; }
   private editableDate(cardId: string, date: string): void {
     if (live(this.portfolio.closures).some(c => c.value.cardId === cardId && c.value.from <= date && c.value.to >= date)) throw Error('Reabre el periodo cerrado antes de modificar sus movimientos.');
@@ -326,7 +361,7 @@ export class FinancialCommands {
     const saved = live(this.portfolio.budgets).find(b => b.value.payday === payday)?.value;
     const budget: Budget = { payday, expectedIncomeCents: saved?.expectedIncomeCents ?? (civilDate(payday).day === 15 ? config.income15Cents : config.incomeEndCents),
       receivedIncomeCents: amountCents, expensesCents: saved?.expensesCents ?? config.expensesCents, reserveCents: saved?.reserveCents ?? config.reserveCents, note: saved?.note ?? '' };
-    const existing = live(this.portfolio.cashEntries).filter(e => e.value.accountId === account.id && e.value.kind === 'income' &&
+    const existing = live(this.portfolio.cashEntries).filter(e => !isScheduledDeposit(this.portfolio, e.id) && e.value.accountId === account.id && e.value.kind === 'income' &&
       (e.value.payrollPayday === payday || e.value.date === receivedDate || e.value.date === payday));
     if (existing.length > 1) throw Error('Hay varios ingresos de esa fecha en la cuenta de nómina. Corrígelos desde Cuentas.');
     const entryId = existing[0]?.id ?? await stableId('payroll:' + account.id + ':' + payday);
@@ -419,6 +454,7 @@ export class FinancialCommands {
       description: 'Ajuste de conciliación', categoryId: null });
   }
   saveCashEntry(payload: CashEntry, id?: string) {
+    if (id && isScheduledDeposit(this.portfolio, id)) throw Error('Edita este depósito desde Ingresos programados.');
     if (id && record(this.portfolio.cashEntries, id).value.kind === 'cardPayment') throw Error('El pago vinculado conserva ambos saldos. Anúlalo desde Cuentas antes de registrarlo de nuevo.');
     if (record(this.portfolio.cashAccounts, payload.accountId).value.archived || (payload.toAccountId && record(this.portfolio.cashAccounts, payload.toAccountId).value.archived)) throw Error('Selecciona cuentas activas.');
     return this.saveExtension('cashEntry', { ...payload, description: payload.description.trim() }, id);
@@ -493,6 +529,7 @@ export class FinancialCommands {
     return this.saveExtension('vocalPayment', { ...payload, note: payload.note.trim() }, id);
   }
   voidExtension(entityType: FinancialEntityType, id: string): Change[] {
+    if (entityType === 'cashEntry' && isScheduledDeposit(this.portfolio, id)) throw Error('Deshaz la recepción desde Ingresos programados.');
     const allowed = ['categoryRule', 'categoryBudget', 'cashEntry', 'savingsEntry', 'vocalPayment', 'vocalExemption', 'vocalDelivery'];
     if (!allowed.includes(entityType)) throw Error('Este registro se archiva para conservar sus relaciones.');
     const row = record(this.portfolio[extensionTable(entityType)] as readonly FinancialRecord<EntityPayloads[FinancialEntityType]>[], id);

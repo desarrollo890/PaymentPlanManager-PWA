@@ -6,6 +6,7 @@ export interface RevisionEntity {
 }
 export interface RevisionState { readonly operations: readonly Operation[]; readonly entities: readonly RevisionEntity[]; readonly pendingOperationIds: readonly string[] }
 const financialBundles: Partial<Record<Operation['entityType'], readonly string[]>> = {
+  scheduledIncome: ['kind', 'date', 'amountCents', 'accountId', 'confirmed', 'cancelled', 'cashEntryId'],
   card: ['limitCents', 'limitChanges'],
   cashAccount: ['openingDate', 'openingCents', 'archived'],
   cashEntry: ['accountId', 'toAccountId', 'cardMovementId', 'date', 'payrollPayday', 'amountCents', 'kind'],

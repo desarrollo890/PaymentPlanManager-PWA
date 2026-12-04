@@ -334,6 +334,17 @@ export type VocalDelivery = {
   readonly "note": string;
 };
 
+export type ScheduledIncome = {
+  readonly "kind": "aguinaldo" | "workSavings";
+  readonly "date": Date;
+  readonly "amountCents": number;
+  readonly "accountId": Uuid;
+  readonly "confirmed": boolean;
+  readonly "cancelled": boolean;
+  readonly "cashEntryId": (Uuid) | (null);
+  readonly "note": string;
+};
+
 export type LoanAdvance = {
   readonly "loanId": Uuid;
   readonly "date": Date;
@@ -388,6 +399,7 @@ export interface EntityPayloads {
   readonly vocalExemption: VocalExemption;
   readonly vocalDelivery: VocalDelivery;
   readonly loanAdvance: LoanAdvance;
+  readonly scheduledIncome: ScheduledIncome;
 }
 
 export type EntityType = keyof EntityPayloads;

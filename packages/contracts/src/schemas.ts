@@ -1986,7 +1986,8 @@ export const schemas: Readonly<Record<string, Schema>> = {
           "vocalPayment",
           "vocalExemption",
           "vocalDelivery",
-          "loanAdvance"
+          "loanAdvance",
+          "scheduledIncome"
         ]
       },
       "deviceId": {
@@ -2304,6 +2305,16 @@ export const schemas: Readonly<Record<string, Schema>> = {
                 },
                 "payload": {
                   "$ref": "#/$defs/vocalDelivery"
+                }
+              }
+            },
+            {
+              "properties": {
+                "entityType": {
+                  "const": "scheduledIncome"
+                },
+                "payload": {
+                  "$ref": "#/$defs/scheduledIncome"
                 }
               }
             },
@@ -2956,6 +2967,59 @@ export const schemas: Readonly<Record<string, Schema>> = {
           "date",
           "amountCents",
           "method",
+          "note"
+        ]
+      },
+      "scheduledIncome": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "aguinaldo",
+              "workSavings"
+            ]
+          },
+          "date": {
+            "$ref": "#/$defs/date"
+          },
+          "amountCents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "accountId": {
+            "$ref": "#/$defs/uuid"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "cashEntryId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "kind",
+          "date",
+          "amountCents",
+          "accountId",
+          "confirmed",
+          "cancelled",
+          "cashEntryId",
           "note"
         ]
       },

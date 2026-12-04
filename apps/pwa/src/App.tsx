@@ -22,6 +22,7 @@ import { EducationView, InsightsView, PayoffView } from './growth-views.tsx';
 import { PlanningView, GoalBudget } from './planning-views.tsx';
 import { ConflictReview } from './conflicts.tsx';
 import { TandasPanel } from './tandas-panel.tsx';
+import { ScheduledIncomesPanel } from './scheduled-incomes-panel.tsx';
 import { VocaliaView } from './vocalia-view.tsx';
 import { QuickCapture } from './quick-capture-view.tsx';
 import { CaptureInbox, LockedCapture } from './capture-inbox-view.tsx';
@@ -225,6 +226,7 @@ export function App() {
           {section === 'vocalia' && <VocaliaView session={session} today={today} busy={busy} blocked={blocked} act={act} />}
           {section === 'simulador' && <PayoffView />}
           {section === 'periodos' && <PeriodsView session={session} today={today} act={act} />}
+          {['preferencias', 'presupuesto', 'plan'].includes(section) && <ScheduledIncomesPanel session={session} today={today} busy={busy} blocked={blocked} act={act} />}
           {section === 'preferencias' && <TandasPanel session={session} today={today} busy={busy} blocked={blocked} act={act} />}
           {section === 'preferencias' && <><section className="panel"><h2>Configuración inicial</h2>{(() => { const inc = live(session.portfolio.incomes)[0], steps: [string, boolean][] = [['Ingresos configurados', !!inc && (inc.value.income15Cents > 0 || inc.value.incomeEndCents > 0)], ['Cuenta de nómina vinculada', !!inc?.value.payrollAccountId], ['Al menos una tarjeta o préstamo', live(session.portfolio.cards).length + live(session.portfolio.loans).length > 0], ['Respaldo o Google Drive autorizado', authorized]], done = steps.filter(s => s[1]).length;
               const last = view?.budgets.filter(b => b.status === 'received' && b.receivedIncomeCents !== b.expectedIncomeCents).at(-1);

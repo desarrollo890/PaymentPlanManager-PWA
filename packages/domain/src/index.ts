@@ -19,3 +19,4 @@ export * from './extensions.ts';
 export * from './home.ts';
 export * from './budget-focus.ts';
 export * from './payroll-projection.ts';
+export * from './scheduled-incomes.ts';
