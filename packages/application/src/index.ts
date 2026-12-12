@@ -5,3 +5,4 @@ export * from './session.ts';
 export * from './synchronize.ts';
 export * from './import.ts';
 export * from './bank-import.ts';
+export * from './access.ts';

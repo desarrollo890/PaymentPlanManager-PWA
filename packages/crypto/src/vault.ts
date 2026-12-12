@@ -104,6 +104,14 @@ export async function recoverVault(header: VaultHeader, recoveryKey: string, pas
     { vaultId: header.vaultId, keyId: header.keyId, blockId: crypto.randomUUID(), purpose: 'dataKeyWrap' }, kdf) }, cipher: new VaultCipher(await importKey(bytes)) }; }
   finally { bytes.fill(0); }
 }
+export async function changeVaultPassword(header: VaultHeader, currentPassword: string, newPassword: string): Promise<VaultHeader> {
+  assertVaultHeader(header); passwordCheck(newPassword);
+  const bytes = await open(await passwordKey(currentPassword, header.passwordWrap.kdf), header.passwordWrap, header.passwordWrap);
+  const kdf = passwordParameters();
+  try { return { ...header, passwordWrap: await seal(await passwordKey(newPassword, kdf), bytes,
+    { vaultId: header.vaultId, keyId: header.keyId, blockId: crypto.randomUUID(), purpose: 'dataKeyWrap' }, kdf) }; }
+  finally { bytes.fill(0); }
+}
 export const encodeJson = (value: unknown): Uint8Array => encoder.encode(JSON.stringify(value));
 export const decodeJson = (bytes: Uint8Array): unknown => JSON.parse(decoder.decode(bytes));
 export async function sha256(value: string): Promise<string> {

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { VaultSession, assertBackup, decodeBatches, synchronizeDrive, importLegacy } from '@paymentplan/application';
+import { VaultSession, assertBackup, decodeBatches, synchronizeDrive, importLegacy, adoptVaultAccess } from '@paymentplan/application';
 import type { EncryptedBackup, ImportPreview } from '@paymentplan/application';
-import { createVault, unlockVault, recoverVault, assertVaultHeader } from '@paymentplan/crypto';
+import { createVault, unlockVault, recoverVault, assertVaultHeader, changeVaultPassword } from '@paymentplan/crypto';
 import type { VaultHeader, VaultCipher } from '@paymentplan/crypto';
 import { IndexedVaultStore, LocalRevisionError } from '@paymentplan/storage';
 import type { VaultMetadata } from '@paymentplan/storage';
@@ -193,9 +193,10 @@ export function App() {
               const local = vaults.find(v => v.vaultId === str(data, 'vault')); const header = remote ?? local?.header; assertVaultHeader(header);
               if (recoverMode) { if (password !== str(data, 'confirmation')) throw Error('Las contraseñas no coinciden.'); const recovered = await recoverVault(header, str(data, 'recovery'), password);
                 if (!local) throw Error('Primero importa un respaldo cifrado o recupera la cartera desde Drive.'); await store.initialize(recovered.header, true); await enter(recovered.header, recovered.cipher); }
-              else { const cipher = await unlockVault(header, password); try {
-                if (remote && !local) { if (!(await store.list()).some(v => v.vaultId === header.vaultId)) await store.initialize(header); const target = new VaultSession(store, header, cipher); await target.refresh(); await synchronizeDrive(target, new DriveTransport(google.getToken)); }
-                await enter(header, cipher);
+              else { const { cipher, header: chosen } = await adoptVaultAccess(store, header, password, remoteHeaders);
+                try {
+                if (remote && !local) { if (!(await store.list()).some(v => v.vaultId === chosen.vaultId)) await store.initialize(chosen); const target = new VaultSession(store, chosen, cipher); await target.refresh(); await synchronizeDrive(target, new DriveTransport(google.getToken)); }
+                await enter(chosen, cipher);
               } catch (e) { cipher.lock(); throw e; } }
             }); }}>
               {!newMode && !backup && (vaults.length > 0 || remoteHeaders.length > 0) && <label className="field"><span>Cartera</span><select name="vault" value={selectedVault || remoteHeaders[0]?.passwordWrap.blockId || ''} onChange={e => setSelectedVault(e.target.value)}>{vaults.map(v => <option key={v.vaultId} value={v.vaultId}>Local · {v.vaultId.slice(0, 8)}</option>)}{remoteHeaders.map(v => <option key={v.passwordWrap.blockId} value={v.passwordWrap.blockId}>Drive · {v.vaultId.slice(0, 8)} · {v.createdAt.slice(0, 10)}</option>)}</select></label>}
@@ -207,7 +208,7 @@ export function App() {
             {lockedCapture && <LockedCapture store={store} vaultId={selectedVault} today={today} close={() => setLockedCapture(false)} saved={() => { setLockedCapture(false); setNotice('Captura cifrada guardada en este dispositivo; revísala al desbloquear.'); }} />}
             <div className="inline-actions">{vaults.length > 0 && <button className="text-button" onClick={() => { setNewMode(!newMode); setRecoverMode(false); }}> {newMode ? 'Volver a mi cartera' : 'Crear otra cartera'}</button>}{(vaults.length > 0 || backup) && <button className="text-button" onClick={() => { setRecoverMode(!recoverMode); setNewMode(false); }}>{recoverMode ? 'Usar contraseña' : 'Olvidé mi contraseña'}</button>}
               <label className="file-button secondary">Importar respaldo cifrado<input type="file" accept=".json" onChange={e => void run(() => readBackup(e.target.files?.[0]))} /></label>{backup && <button className="text-button" onClick={() => setBackup(null)}>Cancelar importación</button>}</div>
-            <hr /><h3>¿Ya tienes tu cartera en otro dispositivo?</h3><p className="caption">Autoriza Drive para buscar tu cartera cifrada. Google es opcional para trabajar en este dispositivo.</p>{googleButtons}</>}
+            <hr /><h3>¿Ya tienes tu cartera en otro dispositivo?</h3><p className="caption">Autoriza Drive para buscar tu cartera cifrada. Si cambiaste la contraseña en otro dispositivo, autoriza aquí la misma cuenta de Google y desbloquea con la nueva contraseña para actualizar este acceso local. Google es opcional para trabajar con el acceso ya guardado en este dispositivo.</p>{googleButtons}</>}
           </section> : <>
           {blocked && <ConflictReview session={session} today={today} issues={problems} busy={busy} perform={work => void run(async () => { await work(); setRevision(v => v + 1); channel.current?.postMessage({ vaultId: session.header.vaultId }); })} />}
           <CaptureInbox session={session} today={today} blocked={blocked} save={save} />
@@ -245,6 +246,22 @@ export function App() {
               <div className="settings-row"><span>{authorized ? 'Conectado en esta sesión' : 'Sin conectar'}{lastSync && ` · última sincronización ${lastSync}`}</span><strong>{session.pendingCount} bloques por enviar</strong></div>
               <button className="secondary" disabled={busy || !authorized} onClick={() => void run(sync)}>Sincronizar ahora</button>{authorized && <button className="text-button danger" onClick={() => void run(async () => { await google.revoke(); setAuthorized(false); setNotice('Permiso revocado en Google.'); })}>Revocar permiso de Google</button>}</section>
             <section className="panel"><h2>Migrar desde la aplicación anterior</h2><p className="caption">Selecciona el JSON exportado desde PaymentPlanManager. Se conservan identificadores, planes, pagos y cierres; verás el cuadre antes de guardar. El archivo se procesa en este dispositivo.</p><label className="file-button secondary">Seleccionar respaldo anterior<input type="file" accept=".json" disabled={busy || blocked} onChange={e => { const file = e.target.files?.[0]; void run(async () => { if (!file) return; if (file.size > 20_000_000) throw Error('El respaldo anterior excede 20 MB.'); setMigration(await importLegacy(JSON.parse(await file.text()), session.portfolio, today)); }); }} /></label></section>
+            <section className="panel"><h2>Cambiar contraseña</h2><p className="caption">Autoriza Google Drive para compartir el nuevo acceso con tus otros dispositivos. Allí, con la cartera bloqueada, autoriza la misma cuenta de Google y escribe la nueva contraseña. Al abrir, se actualizará el acceso local conservando los movimientos pendientes.</p>
+              <form className="form-grid" onSubmit={e => { e.preventDefault(); const form = e.currentTarget, data = new FormData(form); void run(async () => {
+                if (str(data, 'newPassword') !== str(data, 'repeatPassword')) throw Error('Las contraseñas nuevas no coinciden.');
+                if (!authorized || !navigator.onLine) throw Error('Autoriza Google Drive y conéctate para publicar la nueva contraseña.');
+                const next = await changeVaultPassword(session.header, str(data, 'currentPassword'), str(data, 'newPassword'));
+                const cipher = await unlockVault(next, str(data, 'newPassword'));
+                try {
+                  await synchronizeDrive(session, new DriveTransport(google.getToken));
+                  await new DriveTransport(google.getToken).publishHeader(next);
+                  await store.initialize(next, true); form.reset(); await enter(next, cipher);
+                  setNotice('Contraseña cambiada y publicada en Drive. En los otros dispositivos autoriza Google desde la pantalla de desbloqueo y usa la nueva contraseña. Descarga un respaldo actualizado.');
+                } catch (failure) { cipher.lock(); throw failure; }
+              }); }}>
+                <Field label="Contraseña actual" name="currentPassword" type="password" /><Field label="Nueva contraseña" name="newPassword" type="password" /><Field label="Repite la nueva contraseña" name="repeatPassword" type="password" />
+                <button className="primary" disabled={busy || !authorized}>Cambiar contraseña y publicar en Drive</button>
+              </form><p className="caption">La clave de recuperación se conserva. Las copias antiguas y los dispositivos sin actualizar aún pueden abrirse con la contraseña anterior: este cambio no revoca sus copias offline.</p></section>
             <section className="panel"><h2>Respaldo y recuperación</h2><p className="caption">Descarga un respaldo cifrado antes de borrar los datos del navegador. Para restaurarlo necesitas tu contraseña o clave de recuperación. Las exportaciones CSV son archivos legibles; guárdalas en un lugar privado.</p>
               <div className="inline-actions"><button className="secondary" disabled={busy} onClick={() => void run(async () => download(`paymentplan-respaldo-${today}.json`, JSON.stringify(await session.backup())))}>Descargar respaldo cifrado</button><label className="file-button secondary">Importar respaldo cifrado<input type="file" accept=".json" onChange={e => void run(() => readBackup(e.target.files?.[0]))} /></label></div>
               <p className="caption">Cartera {session.header.vaultId.slice(0, 8)} · America/Mexico_City · bloqueo tras 15 minutos sin actividad.</p></section></>}
