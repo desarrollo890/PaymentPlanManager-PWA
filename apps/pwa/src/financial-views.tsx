@@ -25,15 +25,14 @@ import type {
 } from "@paymentplan/domain";
 import type { Loan } from "@paymentplan/contracts";
 import {
-  csvCell,
   Dialog,
-  download,
   Empty,
   Icon,
   money,
   shortDate,
 } from "./ui.tsx";
 import type { FinancialModal } from "./financial-forms.tsx";
+import { exportHistory, HistoryPagination, historyPageSize, linkedHistoryId, MovementActions, MovementType, signedMoney } from "./movement-history.tsx";
 type Modal = (modal: FinancialModal) => void;
 type Act = (prepare: () => Change[] | Promise<Change[]>) => void;
 export function Dashboard({
@@ -1121,23 +1120,25 @@ export function MovementsView({
   const [filter, setFilter] = useState(""),
     [search, setSearch] = useState(""),
     [kindFilter, setKindFilter] = useState(""),
+    [statusFilter, setStatusFilter] = useState(""),
+    [page, setPage] = useState(1),
+    [detail, setDetail] = useState(linkedHistoryId),
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     p = session.portfolio;
-  const rows = p.movements
+  const statusOf = (m: typeof p.movements[number]) => m.voided ? "Anulado" : m.value.reconciled ? "Conciliado" : m.value.scheduled || m.value.date > today ? "Programado" : "Realizado";
+  const allRows = p.movements
+    .filter(m => live(p.cards).some(c => c.id === m.value.cardId))
+    .toSorted((a, b) => b.value.date.localeCompare(a.value.date) || (b.value.recordedAt ?? "").localeCompare(a.value.recordedAt ?? "") || a.id.localeCompare(b.id));
+  const rows = allRows
     .filter(
       (m) =>
-        live(p.cards).some((c) => c.id === m.value.cardId) &&
+        (!statusFilter || statusOf(m) === statusFilter) &&
         (!kindFilter || m.value.kind === kindFilter) &&
         (!from || m.value.date >= from) &&
         (!to || m.value.date <= to) &&
         (!filter || m.value.cardId === filter) &&
         m.value.description.toLowerCase().includes(search.toLowerCase()),
-    )
-    .toSorted(
-      (a, b) =>
-        b.value.date.localeCompare(a.value.date) ||
-        (b.value.recordedAt ?? "").localeCompare(a.value.recordedAt ?? ""),
     );
   const labels = {
     expense: "Gasto",
@@ -1154,18 +1155,26 @@ export function MovementsView({
       ["30 días", addDays(today, -29), today],
       ["Todo", "", ""],
     ];
-  const counted = rows.filter((m) => !m.voided),
+  const counted = rows.filter((m) => !m.voided && !m.value.scheduled && m.value.date <= today),
     totalOf = (kinds: string[]) => counted.filter((m) => kinds.includes(m.value.kind)).reduce((t, m) => t + m.value.amountCents, 0);
+  const planned = rows.filter(m => !m.voided && (m.value.scheduled || m.value.date > today));
+  const at = Math.min(page, Math.max(1, Math.ceil(rows.length / historyPageSize)));
+  const selected = p.movements.find(m => m.id === detail);
+  const linkedEntry = selected && p.cashEntries.find(e => e.value.cardMovementId === selected.id);
+  const exportRows = (items: typeof rows, scope: string) => exportHistory(
+    `paymentplan-movimientos-${scope}-${today}`, ["Fecha", "Tarjeta", "Tipo", "Descripción", "MXN", "Estado"],
+    items.map(m => [m.value.date, p.cards.find(c => c.id === m.value.cardId)?.value.name ?? "", labels[m.value.kind], (m.value.amountCents / 100).toFixed(2), statusOf(m)]),
+  );
   return (
     <section className="panel">
       <div className="chip-row" role="group" aria-label="Periodo rápido">
         {ranges.map(([label, f, t]) => (
-          <button key={label} className={"chip" + (from === f && to === t ? " active" : "")} aria-pressed={from === f && to === t} onClick={() => { setFrom(f); setTo(t); }}>
+          <button key={label} className={"chip" + (from === f && to === t ? " active" : "")} aria-pressed={from === f && to === t} onClick={() => { setFrom(f); setTo(t); setPage(1); }}>
             {label}
           </button>
         ))}
       </div>
-      <div className="filter-bar">
+      <div className="filter-bar" onChange={() => setPage(1)}>
         <label>
           Tarjeta
           <select value={filter} onChange={(e) => setFilter(e.target.value)}>
@@ -1216,37 +1225,11 @@ export function MovementsView({
             onChange={(e) => setTo(e.target.value)}
           />
         </label>
-        <button
-          className="secondary"
-          onClick={() =>
-            download(
-              `paymentplan-movimientos-${today}.csv`,
-              "\ufeff" +
-                [
-                  ["Fecha", "Tarjeta", "Tipo", "Descripción", "MXN", "Estado"],
-                  ...rows.map((m) => [
-                    m.value.date,
-                    p.cards.find((c) => c.id === m.value.cardId)?.value.name ??
-                      "",
-                    labels[m.value.kind],
-                    m.value.description,
-                    (m.value.amountCents / 100).toFixed(2),
-                    m.voided
-                      ? "Anulado"
-                      : m.value.scheduled
-                        ? "Programado"
-                        : "Realizado",
-                  ]),
-                ]
-                  .map((row) => row.map(csvCell).join(","))
-                  .join("\r\n"),
-              "text/csv;charset=utf-8",
-            )
-          }
-        >
-          Exportar CSV
-        </button>
+        <label>Estado<select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}><option value="">Todos</option>{["Realizado", "Conciliado", "Programado", "Anulado"].map(status => <option key={status}>{status}</option>)}</select></label>
+        <button className="text-button" onClick={() => { setFilter(""); setSearch(""); setKindFilter(""); setStatusFilter(""); setFrom(""); setTo(""); setPage(1); }}>Limpiar filtros</button>
       </div>
+      <div className="inline-actions"><button className="secondary" disabled={!rows.length} onClick={() => exportRows(rows, "resultados")}>Exportar resultados</button><button className="secondary" disabled={!allRows.length} onClick={() => exportRows(allRows, "historial")}>Exportar historial completo</button></div>
+      {!!planned.length && <p className="caption">Programados · {planned.length} movimientos · {money(planned.reduce((sum, m) => sum + m.value.amountCents, 0))}</p>}
       {!!counted.length && (
         <p className="caption movement-totals">
           {counted.length} movimientos · Gastos {money(totalOf(["expense"]))} · Pagos {money(totalOf(["payment"]))} · Intereses y comisiones {money(totalOf(["interest", "fee"]))}
@@ -1254,47 +1237,42 @@ export function MovementsView({
       )}
       {!rows.length ? (
         <Empty
-          title="Cada movimiento cuenta"
-          text="Usa Registrar movimiento en el encabezado para agregar gastos, pagos, comisiones o intereses."
+          title={allRows.length ? "Sin resultados" : "Aún no hay movimientos"}
+          text={allRows.length ? "Ajusta los filtros para encontrar movimientos." : "Usa Registrar movimiento en el encabezado para agregar gastos, pagos, comisiones o intereses."}
         />
       ) : (
         <div className="table-wrap">
-          <table className="movements-table">
+          <table className="history-table">
             <thead>
               <tr>
-                <th>Fecha / tarjeta</th>
-                <th>Descripción</th>
+                <th>Concepto / tarjeta</th>
+                <th>Fecha</th>
                 <th>Tipo</th>
-                <th className="numeric">Importe</th>
+                <th className="numeric">Efecto en deuda</th>
                 <th>Estado</th>
                 <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((m) => (
+              {rows.slice((at - 1) * historyPageSize, at * historyPageSize).map((m) => (
                 <tr key={m.id} className={m.voided ? "voided" : ""}>
-                  <td className="mv-main">
-                    {shortDate(m.value.date)}
+                  <td className="history-concept">
+                    <button className="text-button" onClick={() => setDetail(m.id)}>{m.value.description || labels[m.value.kind]}</button>
                     <small>
                       {p.cards.find((c) => c.id === m.value.cardId)?.value.name}
                     </small>
                   </td>
-                  <td className="mv-desc">{m.value.description}</td>
-                  <td data-label="Tipo">{labels[m.value.kind]}</td>
-                  <td className="numeric mv-amount">{money(m.value.amountCents)}</td>
+                  <td>{shortDate(m.value.date)}</td>
+                  <td data-label="Tipo"><MovementType kind={m.value.kind} /></td>
+                  <td className="numeric history-amount">{signedMoney((m.value.kind === "payment" ? -1 : 1) * m.value.amountCents)}</td>
                   <td data-label="Estado">
                     <span className="tag">
-                      {m.voided
-                        ? "Anulado"
-                        : m.value.reconciled
-                          ? "Conciliado"
-                          : m.value.scheduled || m.value.date > today
-                            ? "Programado"
-                            : "Realizado"}
+                      {statusOf(m)}
                     </span>
                   </td>
                   <td>
-                    <div className="row-actions">
+                    {!m.voided && statusOf(m) === "Programado" && <button className="secondary" onClick={() => act(() => session.commands(today).changeMovement(m.id, "realize"))}>Realizar</button>}
+                    {(!m.value.reconciled || (!m.voided && ["payment", "expense"].includes(m.value.kind))) && <MovementActions>
                       {!m.voided && !m.value.reconciled && (
                         <button
                           className="text-button"
@@ -1303,21 +1281,6 @@ export function MovementsView({
                           Editar
                         </button>
                       )}
-                      {!m.voided &&
-                        (m.value.scheduled || m.value.date > today) && (
-                          <button
-                            className="text-button"
-                            onClick={() =>
-                              act(() =>
-                                session
-                                  .commands(today)
-                                  .changeMovement(m.id, "realize"),
-                              )
-                            }
-                          >
-                            Realizar
-                          </button>
-                        )}
                       {!m.value.reconciled && (
                         <button
                           className="text-button"
@@ -1359,7 +1322,7 @@ export function MovementsView({
                           Dividir a meses
                         </button>
                       )}
-                    </div>
+                    </MovementActions>}
                   </td>
                 </tr>
               ))}
@@ -1367,6 +1330,12 @@ export function MovementsView({
           </table>
         </div>
       )}
+      <HistoryPagination count={rows.length} page={at} change={setPage} />
+      {selected && <Dialog title={selected.value.description || labels[selected.value.kind]} close={() => setDetail("")}>
+        <p>{shortDate(selected.value.date)} · {p.cards.find(c => c.id === selected.value.cardId)?.value.name} · {statusOf(selected)}</p>
+        <p><MovementType kind={selected.value.kind} /> {signedMoney((selected.value.kind === "payment" ? -1 : 1) * selected.value.amountCents)}</p>
+        {linkedEntry && <a className="secondary" href={`#/cuentas?registro=${linkedEntry.id}`}>Ver pago en cuenta</a>}
+      </Dialog>}
     </section>
   );
 }

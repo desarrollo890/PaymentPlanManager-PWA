@@ -38,7 +38,7 @@ const sections = [ ['inicio', 'Inicio', 'home', 'Tu espacio financiero', 'HOY'],
   ['periodos', 'Periodos', 'archive', 'Tus resúmenes', 'ENTENDER'], ['simulador', 'Simulador', 'calculator', 'Explora cómo reducir tu deuda', 'ENTENDER'],
   ['aprender', 'Aprender', 'book', 'Educación financiera', 'ENTENDER'], ['preferencias', 'Preferencias', 'settings', 'A tu manera', 'AJUSTES'] ] as const;
 type Section = typeof sections[number][0];
-const selectedSection = (): Section => sections.find(s => s[0] === window.location.hash.slice(2))?.[0] ?? 'inicio';
+const selectedSection = (): Section => sections.find(s => s[0] === window.location.hash.slice(2).split('?')[0])?.[0] ?? 'inicio';
 const message = (error: unknown): string => error instanceof Error ? error.message : 'No se pudo completar la operación.';
 
 export function App() {

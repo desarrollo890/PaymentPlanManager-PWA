@@ -17,6 +17,7 @@ export function MovementActions({ children }: { children: ReactNode }) {
     {open && <Dialog title="Acciones del movimiento" close={() => setOpen(false)}><div className="inline-actions" onClick={e => { if ((e.target as HTMLElement).closest('button')) setOpen(false); }}>{children}</div></Dialog>}</>;
 }
 export const historyPageSize = 20;
+export const linkedHistoryId = () => new URLSearchParams(location.hash.split('?')[1]).get('registro') ?? '';
 export function HistoryPagination({ count, page, change }: { count: number; page: number; change: (page: number) => void }) {
   const pages = Math.max(1, Math.ceil(count / historyPageSize));
   return <div className="inline-actions"><span role="status">{count} resultados · Página {page} de {pages}</span>
@@ -32,7 +33,7 @@ export function AccountHistory({ p, today, edit, remove, restore, disabled }: { 
   const month = today.slice(0, 8) + '01';
   const [account, setAccount] = useState(''), [query, setQuery] = useState(''), [kind, setKind] = useState(''), [status, setStatus] = useState('');
   const [from, setFrom] = useState(month), [to, setTo] = useState(today), [page, setPage] = useState(1);
-  const [detail, setDetail] = useState('');
+  const [detail, setDetail] = useState(linkedHistoryId);
   const selected = p.cashEntries.find(row => row.id === detail);
   const accountName = (id: string | null) => p.cashAccounts.find(a => a.id === id)?.value.name ?? '';
   const full = p.cashEntries.toSorted((a, b) => b.value.date.localeCompare(a.value.date) || a.id.localeCompare(b.id));

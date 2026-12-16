@@ -83,7 +83,7 @@ async function save(page) { await page.getByRole('dialog').getByRole('button', {
       const bankCsv = Buffer.from(`Fecha,Descripcion,Importe,Tipo,Referencia\n${today},Compra importada,125.50,Gasto,SYNTHETIC-CSV-ID`);
       await page.getByRole('dialog').locator('input[type=file]').setInputFiles({name:'synthetic-bank.csv',mimeType:'text/csv',buffer:bankCsv});
       await page.getByRole('dialog').locator('select[name="kind"]').selectOption('3');await page.getByRole('dialog').locator('select[name="reference"]').selectOption('4'); await page.getByRole('button',{name:'Previsualizar movimientos'}).click();
-      await page.getByRole('button',{name:'Confirmar movimientos'}).click(); await page.getByRole('dialog').waitFor({state:'hidden'}); await page.getByRole('cell',{name:'Compra importada',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Confirmar movimientos'}).click(); await page.getByRole('dialog').waitFor({state:'hidden'}); await page.getByRole('button',{name:'Compra importada',exact:true}).waitFor();
       await page.getByRole('button',{name:'Importar CSV / Excel'}).click();await page.getByRole('dialog').locator('input[type=file]').setInputFiles({name:'synthetic-bank.csv',mimeType:'text/csv',buffer:bankCsv});
       await page.getByRole('dialog').locator('select[name="kind"]').selectOption('3');await page.getByRole('dialog').locator('select[name="reference"]').selectOption('4');await page.getByRole('button',{name:'Previsualizar movimientos'}).click();await page.getByText('0 movimientos seleccionados · 1 ya registrados.').waitFor(); await page.getByRole('button',{name:'Cerrar ventana'}).click();
       await go(page,'Presupuesto'); await page.getByRole('heading',{name:'Tu presupuesto',level:1}).waitFor(); assert(await page.locator('tbody tr').count()>=26,'Full installment horizon');
@@ -133,7 +133,8 @@ async function save(page) { await page.getByRole('dialog').getByRole('button', {
       await page.getByRole('button',{name:'Pagar cuota',exact:true}).first().click();assert.equal(await page.locator('select[name="kind"]').inputValue(),'payment');
       await fill(page,'amount','20');await fill(page,'capitalPaid','10');await save(page);
       await go(page,'Movimientos');
-      await page.getByRole('row').filter({has:page.getByRole('cell',{name:'Pago de cuota',exact:true})}).getByRole('button',{name:'Distribuir entre cuotas'}).click();
+      await page.getByRole('row').filter({has:page.getByRole('button',{name:'Pago de cuota',exact:true})}).getByRole('button',{name:'Acciones del movimiento'}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Distribuir entre cuotas'}).click();
       await fill(page,'capital0','10');await fill(page,'capital1','10');await save(page);
       await go(page,'Tarjetas');await page.locator('.credit-months').first().click();await page.getByRole('button',{name:'Dividir deuda',exact:true}).click();
       await fill(page,'description','Plan bancario sintético');await fill(page,'capital','100');await fill(page,'months','3');await page.getByLabel('Cálculo del interés').selectOption('bankPayment');await fill(page,'bankPayment','35');
