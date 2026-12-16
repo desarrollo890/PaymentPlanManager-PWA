@@ -284,6 +284,21 @@ html, body, #root { height: 100%; overflow: hidden; }
 .chip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 12px; cursor: pointer; color: var(--text-secondary); }
 .chip.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .movement-totals { margin: 0 0 10px; }
+.movement-type { display:inline-block; border-radius:999px; padding:3px 9px; color:#26374b; background:#eef1f5; font-weight:600; }
+.movement-type-income { color:#145537; background:#e4f4eb; }
+.movement-type-transfer { color:#184e86; background:#e5f1ff; }
+.movement-type-cardPayment, .movement-type-payment { color:#183667; background:#e6edff; }
+.movement-type-fee, .movement-type-interest { color:#714600; background:#fff1d4; }
+.history-concept { white-space:normal; overflow-wrap:anywhere; }
+.history-concept .text-button { text-align:left; padding-left:0; font-weight:650; }
+@media (max-width:700px) {
+  .history-table, .history-table tbody { display:block; }
+  .history-table thead { display:none; }
+  .history-table tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 12px; padding:10px; border-bottom:1px solid var(--border); }
+  .history-table td { padding:0; border:0; }
+  .history-table .history-concept { grid-area:1/1; }
+  .history-table .history-amount { grid-area:1/2; align-self:center; font-size:15px; font-weight:700; }
+}
 .bottom-nav { display: none; }
 @media (max-width: 700px) {
   .movements-table thead { display: none; }
